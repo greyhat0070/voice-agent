@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Voice Chat</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600&display=swap" rel="stylesheet">
+</head>
+
+<body>
+  <div class="container">
+    <!-- Sidebar -->
+    <div class="sidebar" id="sidebar">
+      <button class="toggle-btn" onclick="toggleSidebar()">☰</button>
+      <!-- Sidebar content will be added later -->
+    </div>
+
+    <!-- Chat Section -->
+    <div class="main">
+      <h1>Echo Bot</h1>
+      <div class="chat-container" id="chatContainer">
+        <div class="message bot">
+        </div>
+        <p id="upload-status" class="upload-status"></p>
+        <!-- Messages appear here -->
+      </div>
+
+      <div class="input-area">
+        <input type="text" id="textInput" placeholder="Type your message..." />
+        <button onclick="sendMessage()">Send</button>
+        <button id="startBtn">Start Recording</button>
+        <button id="stopBtn" disabled>Stop Recording</button>
+      </div>
+
+      <!-- Echo Bot Section -->
+      <!-- <h1>Echo Bot</h1> -->
+      <div id="echo-bot" class="echo-bot" style="display: none;">
+         <!-- <button id="startBtn">Start Recording</button>
+        <button id="stopBtn" disabled>Stop Recording</button>
+        <br><br>  -->
+        <audio id="playback" controls></audio>
+        <p id="upload-status" class="upload-status"></p>
+        <p id="transcriptionResult" class="transcriptionResult"></p>
+
+
+      </div>
+    </div>
+  </div>
+
+  <script>
+
+    // Get or create a session_id
+    let sessionId = new URLSearchParams(window.location.search).get("session_id");
+    if (!sessionId) {
+      sessionId = Math.random().toString(36).substring(2, 10); // random 8-char ID
+      const url = new URL(window.location.href);
+      url.searchParams.set("session_id", sessionId);
+      window.history.replaceState({}, "", url);
+    }
+
+    function toggleSidebar() {
+      document.getElementById("sidebar").classList.toggle("visible");
+    }
+
+    function getCurrentTime() {
+      const now = new Date();
+      return now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
+
+    async function sendMessage() {
+      const text = document.getElementById("textInput").value.trim();
+      if (!text) return;
+
+      const chat = document.getElementById("chatContainer");
+
+      // Add user message
+      const userMsg = document.createElement("div");
+      userMsg.className = "message user";
+      userMsg.innerHTML = `
+    <div class="meta"><span class="avatar">🧑</span><span class="timestamp">${getCurrentTime()}</span></div>
+    <div class="bubble">${text}</div>
+  `;
+      chat.appendChild(userMsg);
+      document.getElementById("textInput").value = "";
+
+      // Add loader
+      const loader = document.createElement("div");
+      loader.className = "message bot typing";
+      loader.innerHTML = `
+    <div class="meta"><span class="avatar">🤖</span><span class="timestamp">${getCurrentTime()}</span></div>
+    <div class="bubble">AI is generating response...</div>
+  `;
+      chat.appendChild(loader);
+      chat.scrollTop = chat.scrollHeight;
+
+      try {
+        const response = await fetch(`/agent/chat/${sessionId}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: text }) // send text to Gemini
+        });
+
+        loader.remove();
+
+        if (response.ok) {
+          const data = await response.json();
+
+                // ✅ Error handling for API logical failures
+      
+
+          // Add Gemini's text reply
+          const botMsg = document.createElement("div");
+          botMsg.className = "message bot";
+          botMsg.innerHTML = `
+        <div class="meta"><span class="avatar">🤖</span><span class="timestamp">${getCurrentTime()}</span></div>
+        <div class="bubble">${data.gemini_text || "Here's your voice message!"}</div>
+      `;
+          chat.appendChild(botMsg);
+
+          // Add and play each audio chunk
+          if (data.audio_urls && data.audio_urls.length > 0) {
+            // for (const url of data.audio_urls) {
+            //   const audio = document.createElement("audio");
+            //   audio.controls = true;
+            //   audio.src = url;
+            //   audio.className = "audio-player";
+            //   chat.appendChild(audio);
+            //   await audio.play();
+            // }
+
+            for (const url of data.audio_urls) {
+              // Create audio player in chat
+              const audioElement = document.createElement("audio");
+              audioElement.controls = true;
+              audioElement.src = url;
+              audioElement.className = "audio-player";
+              chat.appendChild(audioElement);
+
+              // Auto-play the audio
+              const autoPlayer = new Audio(url);
+              autoPlayer.play().catch(err => console.warn("Autoplay blocked:", err));
+            }
+
+          }
+
+          chat.scrollTop = chat.scrollHeight;
+        } else {
+          // const errorMsg = document.createElement("div");
+          // errorMsg.className = "message bot error";
+          // errorMsg.innerHTML = `<div class="bubble">I'm having trouble connecting right now..</div>`;
+          // chat.appendChild(errorMsg);
+           appendBotError("I'm having trouble connecting right now.");
+          playFallbackVoice("I'm having trouble connecting right now.");
+
+        }
+      } catch (err) {
+        loader.remove();
+        // const failMsg = document.createElement("div");
+        // failMsg.className = "message bot error";
+        // failMsg.innerHTML = `<div class="bubble">I'm having trouble connecting right now..</div>`;
+        // chat.appendChild(failMsg);
+         appendBotError("I'm having trouble connecting right now.");
+        playFallbackVoice("I'm having trouble connecting right now.");
+      }
+    }
+    // Helper to append bot error message
+function appendBotError(message) {
+  const chat = document.getElementById("chatContainer");
+  const errorMsg = document.createElement("div");
+  errorMsg.className = "message bot error";
+  errorMsg.innerHTML = `
+    <div class="meta"><span class="avatar">🤖</span><span class="timestamp">${getCurrentTime()}</span></div>
+    <div class="bubble">${message}</div>
+  `;
+  chat.appendChild(errorMsg);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+// Fallback voice if TTS or API fails
+function playFallbackVoice(text) {
+  const synth = window.speechSynthesis;
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = "en-US";
+  synth.speak(utterance);
+}
+
+
+    // ===== Echo Bot Script =====
+    let mediaRecorder;
+    let audioChunks = [];
+
+    const startBtn = document.getElementById("startBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const playback = document.getElementById("playback");
+
+    navigator.mediaDevices.getUserMedia({ audio: true })
+      .then(stream => {
+        mediaRecorder = new MediaRecorder(stream);
+
+        mediaRecorder.ondataavailable = event => {
+          audioChunks.push(event.data);
+        };
+
+        mediaRecorder.onstop = () => {
+          const audioBlob = new Blob(audioChunks, { type: "audio/webm" });
+          const audioUrl = URL.createObjectURL(audioBlob);
+          playback.src = audioUrl;
+          audioChunks = [];
+
+          uploadAndTranscribeAudio(audioBlob);
+        };
+
+
+        startBtn.onclick = () => {
+          mediaRecorder.start();
+          startBtn.disabled = true;
+          stopBtn.disabled = false;
+        };
+
+        stopBtn.onclick = () => {
+          mediaRecorder.stop();
+          startBtn.disabled = false;
+          stopBtn.disabled = true;
+        };
+      })
+      .catch(error => {
+        console.error("Microphone access denied or error:", error.name, error.message);
+        alert(`Microphone error: ${error.name} - ${error.message}`);
+      });
+
+
+
+
+    async function uploadAndTranscribeAudio(blob) {
+      const formData = new FormData();
+      formData.append("file", blob, "recording.webm");
+
+      const chat = document.getElementById("chatContainer");
+      const statusEl = document.getElementById("upload-status");
+
+      statusEl.textContent = "Uploading & processing...";
+
+      try {
+        const response = await fetch(`/agent/chat/${sessionId}`, {
+          method: "POST",
+          body: formData
+        });
+
+        if (!response.ok) throw new Error("Pipeline request failed");
+
+        const data = await response.json();
+
+        statusEl.textContent = "Done!";
+
+        // Add user message
+        const userMsg = document.createElement("div");
+        userMsg.className = "message bot";
+        userMsg.innerHTML = `
+      <div class="meta"><span class="avatar">🧑</span><span class="timestamp">${getCurrentTime()}</span></div>
+      <div class="bubble">${data.gemini_text}</div>
+    `;
+        chat.appendChild(userMsg);
+
+        // Add bot audio messages
+        data.audio_urls.forEach((url, index) => {
+          const botMsg = document.createElement("div");
+          botMsg.className = "message bot";
+          botMsg.innerHTML = `
+        <div class="meta"><span class="avatar">🤖</span><span class="timestamp">${getCurrentTime()}</span></div>
+        <div class="bubble">Part ${index + 1} of my reply:</div>
+      `;
+          chat.appendChild(botMsg);
+
+          // const audio = document.createElement("audio");
+          // audio.controls = true;
+          // audio.src = url;
+          // chat.appendChild(audio);
+          const audioElement = document.createElement("audio");
+          audioElement.controls = true;
+          audioElement.src = url;
+          chat.appendChild(audioElement);
+
+          // Auto-play the audio
+          const autoPlayer = new Audio(url);
+          autoPlayer.play().catch(err => console.warn("Autoplay blocked:", err));
+
+        });
+
+        chat.scrollTop = chat.scrollHeight;
+
+      } catch (err) {
+        console.error(err);
+        // statusEl.textContent = "Error!";
+          appendBotError("I'm having trouble connecting right now.");
+        playFallbackVoice("I'm having trouble connecting right now.");
+      }
+    }
+
+
+
+  </script>
+
+
+  <!-- <script>
+
+    // Get or create a session_id
+    let sessionId = new URLSearchParams(window.location.search).get("session_id");
+    if (!sessionId) {
+      sessionId = Math.random().toString(36).substring(2, 10); // random 8-char ID
+      const url = new URL(window.location.href);
+      url.searchParams.set("session_id", sessionId);
+      window.history.replaceState({}, "", url);
+    }
+
+    function toggleSidebar() {
+      document.getElementById("sidebar").classList.toggle("visible");
+    }
+
+    function getCurrentTime() {
+      const now = new Date();
+      return now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
+    async function sendMessage() {
+      const text = document.getElementById("textInput").value.trim();
+      if (!text) return;
+
+      const chat = document.getElementById("chatContainer");
+
+      // Add user message
+      const userMsg = document.createElement("div");
+      userMsg.className = "message user";
+      userMsg.innerHTML = `
+      <div class="meta"><span class="avatar">🧑</span><span class="timestamp">${getCurrentTime()}</span></div>
+      <div class="bubble">${text}</div>
+    `;
+      chat.appendChild(userMsg);
+      document.getElementById("textInput").value = "";
+
+      // Add loader
+      const loader = document.createElement("div");
+      loader.className = "message bot typing";
+      loader.innerHTML = `
+      <div class="meta"><span class="avatar">🤖</span><span class="timestamp">${getCurrentTime()}</span></div>
+      <div class="bubble">AI is generating response...</div>
+    `;
+      chat.appendChild(loader);
+      chat.scrollTop = chat.scrollHeight;
+
+      try {
+        const response = await fetch(`/agent/chat/${sessionId}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: text })
+        });
+
+        loader.remove();
+
+        // Check if fallback audio is returned
+        if (response.headers.get("content-type")?.startsWith("audio/")) {
+          const blob = await response.blob();
+          const fallbackUrl = URL.createObjectURL(blob);
+
+          const botMsg = document.createElement("div");
+          botMsg.className = "message bot error";
+          botMsg.innerHTML = `
+          <div class="meta"><span class="avatar">🤖</span><span class="timestamp">${getCurrentTime()}</span></div>
+          <div class="bubble">I'm having trouble connecting right now.</div>
+        `;
+          chat.appendChild(botMsg);
+
+          const audioEl = new Audio(fallbackUrl);
+          audioEl.play().catch(err => console.warn("Autoplay blocked:", err));
+          return;
+        }
+
+        if (response.ok) {
+          const data = await response.json();
+
+          // Add Gemini's text reply
+          const botMsg = document.createElement("div");
+          botMsg.className = "message bot";
+          botMsg.innerHTML = `
+          <div class="meta"><span class="avatar">🤖</span><span class="timestamp">${getCurrentTime()}</span></div>
+          <div class="bubble">${data.gemini_text || "Here's your voice message!"}</div>
+        `;
+          chat.appendChild(botMsg);
+
+          // Add and play each audio chunk
+          if (data.audio_urls && data.audio_urls.length > 0) {
+            for (const url of data.audio_urls) {
+              const audioElement = document.createElement("audio");
+              audioElement.controls = true;
+              audioElement.src = url;
+              audioElement.className = "audio-player";
+              chat.appendChild(audioElement);
+
+              const autoPlayer = new Audio(url);
+              autoPlayer.play().catch(err => console.warn("Autoplay blocked:", err));
+            }
+          }
+          chat.scrollTop = chat.scrollHeight;
+        } else {
+          const errorMsg = document.createElement("div");
+          errorMsg.className = "message bot error";
+          errorMsg.innerHTML = `<div class="bubble">Error generating audio.</div>`;
+          chat.appendChild(errorMsg);
+        }
+      } catch (err) {
+        loader.remove();
+        const failMsg = document.createElement("div");
+        failMsg.className = "message bot error";
+        failMsg.innerHTML = `<div class="bubble">Failed to connect to server.</div>`;
+        chat.appendChild(failMsg);
+      }
+    }
+
+    // ===== Echo Bot Script =====
+    async function uploadAndTranscribeAudio(blob) {
+      const formData = new FormData();
+      formData.append("file", blob, "recording.webm");
+
+      const chat = document.getElementById("chatContainer");
+      const statusEl = document.getElementById("upload-status");
+
+      statusEl.textContent = "Uploading & processing...";
+
+      try {
+        const response = await fetch(`/agent/chat/${sessionId}`, {
+          method: "POST",
+          body: formData
+        });
+
+        // Check if fallback audio is returned
+        if (response.headers.get("content-type")?.startsWith("audio/")) {
+          const blob = await response.blob();
+          const fallbackUrl = URL.createObjectURL(blob);
+
+          const botMsg = document.createElement("div");
+          botMsg.className = "message bot error";
+          botMsg.innerHTML = `
+          <div class="meta"><span class="avatar">🤖</span><span class="timestamp">${getCurrentTime()}</span></div>
+          <div class="bubble">I'm having trouble connecting right now.</div>
+        `;
+          chat.appendChild(botMsg);
+
+          const audioEl = new Audio(fallbackUrl);
+          audioEl.play().catch(err => console.warn("Autoplay blocked:", err));
+          statusEl.textContent = "Error!";
+          return;
+        }
+
+        if (!response.ok) throw new Error("Pipeline request failed");
+
+        const data = await response.json();
+        statusEl.textContent = "Done!";
+
+        const userMsg = document.createElement("div");
+        userMsg.className = "message bot";
+        userMsg.innerHTML = `
+        <div class="meta"><span class="avatar">🧑</span><span class="timestamp">${getCurrentTime()}</span></div>
+        <div class="bubble">${data.gemini_text}</div>
+      `;
+        chat.appendChild(userMsg);
+
+        data.audio_urls.forEach((url, index) => {
+          const botMsg = document.createElement("div");
+          botMsg.className = "message bot";
+          botMsg.innerHTML = `
+          <div class="meta"><span class="avatar">🤖</span><span class="timestamp">${getCurrentTime()}</span></div>
+          <div class="bubble">Part ${index + 1} of my reply:</div>
+        `;
+          chat.appendChild(botMsg);
+
+          const audioElement = document.createElement("audio");
+          audioElement.controls = true;
+          audioElement.src = url;
+          chat.appendChild(audioElement);
+
+          const autoPlayer = new Audio(url);
+          autoPlayer.play().catch(err => console.warn("Autoplay blocked:", err));
+        });
+
+        chat.scrollTop = chat.scrollHeight;
+
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = "Error!";
+      }
+    }
+  </script> -->
+
+</body>
+
+</html>
